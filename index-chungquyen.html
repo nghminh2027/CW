@@ -230,19 +230,25 @@ $("pb").innerHTML=`<div class="hd"><div><small>Giá khớp</small><b class="${cs
 let cum=0;const T=tape.slice().reverse().map(x=>{cum+=x.v;return{...x,cum}}).reverse();
 $("tp").innerHTML=`<table class="bk"><tr><th>Giờ</th><th>Giá khớp</th><th>+/-</th><th>KL</th><th>Lũy kế</th></tr>${T.map(x=>`<tr><td>${x.t.toLocaleTimeString("vi-VN")}</td><td class="${x.ch>=0?"up":"dn"}">${f2(x.p)}</td><td>${x.ch>=0?"+":""}${f2(x.ch)}</td><td>${vn(x.v)}</td><td>${vn(x.cum)}</td></tr>`).join("")}</table>`;if(real[st.t]){$("bt").textContent="· giá thật";const t=$("pb").querySelector("table");if(t)t.outerHTML='<div class="sim">Sổ lệnh 3 bước giá chưa có nguồn thật nên không hiển thị.</div>';$("tp").innerHTML='<div class="sim">Sổ khớp lệnh chưa có nguồn thật nên không hiển thị.</div>'}}
 const store={};
-const real={};let busy=false;
-const SRC=[t=>{const to=Math.floor(Date.now()/1000);return{n:"DNSE/Entrade",u:`https://services.entrade.com.vn/chart-api/v2/ohlcs/stock?from=${to-86400*260}&to=${to}&symbol=${t}&resolution=1D`,p:j=>j.t.map((_,k)=>({o:j.o[k],h:j.h[k],l:j.l[k],c:j.c[k],v:j.v[k]}))}},
-t=>({n:"VNDirect",u:`https://finfo-api.vndirect.com.vn/v4/stock_prices?sort=date&size=150&q=code:${t}`,p:j=>j.data.slice().reverse().map(x=>({o:x.open,h:x.high,l:x.low,c:x.close,v:x.nmVolume??x.volume}))})];
+const real={};let busy=false,route=null,errs=[];
+const SRC=[{n:"Dữ liệu cục bộ",loc:1,u:t=>`./data/${t}.json`,p:j=>j},
+{n:"DNSE/Entrade",u:t=>{const to=Math.floor(Date.now()/1000);return`https://services.entrade.com.vn/chart-api/v2/ohlcs/stock?from=${to-86400*260}&to=${to}&symbol=${t}&resolution=1D`},p:j=>j.t.map((_,k)=>({o:j.o[k],h:j.h[k],l:j.l[k],c:j.c[k],v:j.v[k]}))},
+{n:"TCBS",u:t=>`https://apipubaws.tcbs.com.vn/stock-insight/v1/stock/bars-long-term?ticker=${t}&type=stock&resolution=D&to=${Math.floor(Date.now()/1000)}&countBack=150`,p:j=>j.data.map(x=>({o:x.open,h:x.high,l:x.low,c:x.close,v:x.volume}))},
+{n:"VNDirect",u:t=>`https://finfo-api.vndirect.com.vn/v4/stock_prices?sort=date&size=150&q=code:${t}`,p:j=>j.data.slice().reverse().map(x=>({o:x.open,h:x.high,l:x.low,c:x.close,v:x.nmVolume??x.volume}))}];
+const RT=[["trực tiếp",u=>u],["corsproxy.io",u=>"https://corsproxy.io/?url="+encodeURIComponent(u)],["allorigins",u=>"https://api.allorigins.win/raw?url="+encodeURIComponent(u)],["codetabs",u=>"https://api.codetabs.com/v1/proxy?quest="+encodeURIComponent(u)]];
+const COMBOS=SRC.flatMap(s=>(s.loc?[RT[0]]:RT).map(r=>({s,r,n:s.n+" ("+r[0]+")"})));
 function norm(a){a=a.map(x=>({o:+x.o,h:+x.h,l:+x.l,c:+x.c,v:+x.v||0})).filter(x=>x.c>0&&x.h>=x.l);if(a.length<60)return null;const k=a[a.length-1].c>1000?1000:1;return a.slice(-150).map(x=>({o:x.o/k,h:x.h/k,l:x.l/k,c:x.c/k,v:x.v}))}
+async function tryC(c,t){const ac=new AbortController(),to=setTimeout(()=>ac.abort(),9000);try{const r=await fetch(c.r[1](c.s.u(t)),{signal:ac.signal,cache:"no-store"});if(!r.ok)throw new Error("HTTP "+r.status);const d=norm(c.s.p(await r.json()));if(!d)throw new Error("dữ liệu không hợp lệ");return{d,n:c.n,c}}catch(e){throw new Error(c.n+": "+(e.name=="AbortError"?"quá thời gian":/fetch|network/i.test(e.message)?"bị chặn (CORS) hoặc lỗi mạng":e.message))}finally{clearTimeout(to)}}
 async function fetchT(t,u){try{const r=await fetch(u.replace("{MA}",t),{cache:"no-store"});if(!r.ok)return null;const tx=await r.text();let d;try{d=JSON.parse(tx);d=Array.isArray(d)?d.map(x=>Array.isArray(x)?{o:x[0],h:x[1],l:x[2],c:x[3],v:x[4]}:x):d.t?d.t.map((_,k)=>({o:d.o[k],h:d.h[k],l:d.l[k],c:d.c[k],v:d.v[k]})):null}catch(e){d=parse(tx)}return d?norm(d):null}catch(e){return null}}
-async function fetchReal(t){for(const f of SRC){const s=f(t);try{const ac=new AbortController(),to=setTimeout(()=>ac.abort(),8000),r=await fetch(s.u,{signal:ac.signal,cache:"no-store"});clearTimeout(to);if(!r.ok)continue;const d=norm(s.p(await r.json()));if(d)return{d,n:s.n}}catch(e){}}return null}
-function banner(c,t){const b=$("dsb");b.className="dsb "+c;b.textContent=t}
-async function pull(){if(busy)return;busy=true;try{const u=$("lu").value.trim(),tm=new Date().toLocaleTimeString("vi-VN"),ks=Object.keys(store);
-const rs=await Promise.all(ks.map(async t=>{if(u){const d=await fetchT(t,u);if(d)return{d,n:"URL của bạn"}}return fetchReal(t)}));
+function banner(c,t,tt){const b=$("dsb");b.className="dsb "+c;b.textContent=t;b.title=tt||""}
+async function pull(){if(busy)return;busy=true;try{const u=$("lu").value.trim(),tm=new Date().toLocaleTimeString("vi-VN"),ks=Object.keys(store);let first=null;
+if(!route){try{first=await Promise.any(COMBOS.map(c=>tryC(c,"ACB")));route=first.c;errs=[]}catch(e){errs=(e.errors||[e]).map(x=>x.message)}}
+const rs=await Promise.all(ks.map(async t=>{if(u){const d=await fetchT(t,u);if(d)return{d,n:"URL của bạn"}}return route?(t=="ACB"&&first?first:tryC(route,t).catch(()=>null)):null}));
 let ok=0,src="";rs.forEach((r,k)=>{if(r){store[ks[k]]=r.d;real[ks[k]]=1;ok++;src=r.n}else real[ks[k]]=0});
+if(route&&!ok&&!u)route=null;
 st.data=store[st.t];if(real[st.t])$("ta").value=st.data.map(x=>[x.o,x.h,x.l,x.c,x.v].join(",")).join("\n");
 if(ok)banner("ok","● GIÁ THẬT · "+src+" · "+ok+"/"+ks.length+" mã · cập nhật "+tm+(ok<ks.length?" · mã chưa tải được bị loại khỏi bảng quét":""));
-else banner("bad","⚠ KHÔNG TẢI ĐƯỢC GIÁ THẬT ("+tm+"): đang hiện dữ liệu MÔ PHỎNG, KHÔNG dùng để đầu tư. Trình duyệt có thể chặn kết nối (CORS); hãy dán URL dữ liệu thật vào ô bên cạnh nút Live.");
+else banner("bad","⚠ KHÔNG TẢI ĐƯỢC GIÁ THẬT ("+tm+"): đang hiện dữ liệu MÔ PHỎNG, KHÔNG dùng để đầu tư. Lỗi: "+errs.slice(0,4).join(" · ").slice(0,330)+". Cách khắc phục: chạy lay-gia.py rồi mở http://localhost:8000/index.html",errs.join("\n"));
 tape=[];run(false)}finally{busy=false}}
 function scan(){const sv=[st.data,st.t,A],out=[];try{for(const t of Object.keys(store).filter(t=>!Object.values(real).some(Boolean)||real[t])){st.t=t;st.data=store[t];A=an();const a=A,b=cwList(1)[0],sq=a.sg*Math.sqrt(10/252),hit=2*(1-N(Math.max(Math.log(a.t1/a.c),1e-4)/sq)),sp=2*(1-N(Math.max(Math.log(a.c/a.stop),1e-4)/sq)),pr=cl(hit/(hit+sp)+a.s/100*.15,.05,.8);
 out.push({t,a,b,pr,fin:a.s*.4+b.rank*.3+pr*30,ok:(a.rec=="MUA"||a.rec=="CHỜ MUA")&&b.D>=30&&b.rec!="ĐỨNG NGOÀI"&&pr>=.5})}}finally{st.data=sv[0];st.t=sv[1];A=sv[2]}return out}
