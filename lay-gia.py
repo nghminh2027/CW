@@ -58,3 +58,12 @@ if __name__ == "__main__":
     threading.Thread(target=loop, daemon=True).start()
     print("Mở trình duyệt: http://localhost:8000/index.html  (Ctrl+C để dừng)")
     http.server.ThreadingHTTPServer(("", 8000), H).serve_forever()
+import sys
+
+if __name__ == "__main__":
+    if "--once" in sys.argv:
+        refresh()
+    else:
+        threading.Thread(target=loop, daemon=True).start()
+        print("Mở trình duyệt: http://localhost:8000/index.html  (Ctrl+C để dừng)")
+        http.server.ThreadingHTTPServer(("", 8000), H).serve_forever()
